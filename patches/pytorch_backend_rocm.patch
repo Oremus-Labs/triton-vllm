@@ -1,0 +1,121 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 45ff129..9e4f2bb 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -155,7 +155,29 @@ if (${TRITON_PYTORCH_ENABLE_TORCHTRT})
+   )
+ endif() # TRITON_PYTORCH_ENABLE_TORCHTRT
+ 
+-if (CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "aarch64")
++set(PT_TORCH_ROOT "/opt/pytorch/pytorch")
++set(PT_LIB_DIR "/usr/local/lib/python3.10/dist-packages/torch/lib")
++set(PT_LICENSE_FILE "${PT_TORCH_ROOT}/LICENSE")
++
++if (TRITON_ENABLE_ROCM)
++  set(LIBS_ARCH "x86_64")
++  set(LIBTORCH_LIBS "")
++  set(OPENCV_LIBS "")
++  set(PT_TORCH_ROOT "/opt/venv/lib/python3.10/site-packages/torch")
++  set(PT_LIB_DIR "${PT_TORCH_ROOT}/lib")
++  set(PT_LICENSE_FILE "${PT_TORCH_ROOT}/LICENSE")
++  set(PT_LIBS
++      "libtorch.so"
++      "libtorch_cpu.so"
++      "libtorch_hip.so"
++      "libc10.so"
++      "libc10_hip.so"
++      "libtorch_global_deps.so"
++      "libcaffe2_nvrtc.so"
++      "libshm.so"
++  )
++  set(LIBTORCH_LIBS ${PT_LIBS})
++elseif (CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "aarch64")
+   set(LIBS_ARCH "aarch64")
+   set(LIBTORCH_LIBS
+       "libopenblas.so.0"
+@@ -188,12 +210,16 @@ set(OPENCV_LIBS
+     "libpng16.so"
+     "libjpeg.so"
+ )
++if (TRITON_ENABLE_ROCM)
++  set(OPENCV_LIBS "")
++endif()
+ 
+ # The patchelf commands ensure the MKL libraries are loaded correctly during runtime
+ # Without these, the framework/backend complains of missing libraries / symbols and
+ # in some cases leads to segmentation faults.
+ if (${TRITON_PYTORCH_DOCKER_BUILD})
+   string(REPLACE ";" " " LIBTORCH_LIBS_STR "${LIBTORCH_LIBS}")
++  string(REPLACE ";" " " OPENCV_LIBS_STR "${OPENCV_LIBS}")
+ 
+   add_custom_command(
+     OUTPUT
+@@ -207,34 +233,28 @@ if (${TRITON_PYTORCH_DOCKER_BUILD})
+     COMMAND docker pull ${TRITON_PYTORCH_DOCKER_IMAGE}
+     COMMAND docker rm pytorch_backend_ptlib || echo "error ignored..." || true
+     COMMAND docker create --name pytorch_backend_ptlib ${TRITON_PYTORCH_DOCKER_IMAGE}
+-    COMMAND /bin/sh -c "for i in ${LIBTORCH_LIBS_STR} ; do echo copying $i && docker cp -L pytorch_backend_ptlib:/usr/local/lib/$i $i ; done"
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libc10.so libc10.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libc10_cuda.so libc10_cuda.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libtorch.so libtorch.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libtorch_cpu.so libtorch_cpu.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libtorch_cuda.so libtorch_cuda.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libtorch_cuda_linalg.so libtorch_cuda_linalg.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libnvfuser_codegen.so libnvfuser_codegen.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libtorch_global_deps.so libtorch_global_deps.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/lib/libcaffe2_nvrtc.so libcaffe2_nvrtc.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/libtorchvision.so libtorchvision.so
++    COMMAND /bin/sh -c "for i in ${LIBTORCH_LIBS_STR} ; do echo copying $i && docker cp -L pytorch_backend_ptlib:/usr/local/lib/$i $i || true ; done"
++    COMMAND docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libc10.so libc10.so
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libc10_hip.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libc10_hip.so libc10_hip.so; fi"
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libc10_cuda.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libc10_cuda.so libc10_cuda.so; fi"
++    COMMAND docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch.so libtorch.so
++    COMMAND docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch_cpu.so libtorch_cpu.so
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libtorch_cuda.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch_cuda.so libtorch_cuda.so; fi"
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libtorch_cuda_linalg.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch_cuda_linalg.so libtorch_cuda_linalg.so; fi"
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libtorch_hip.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch_hip.so libtorch_hip.so; fi"
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libnvfuser_codegen.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libnvfuser_codegen.so libnvfuser_codegen.so; fi"
++    COMMAND docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorch_global_deps.so libtorch_global_deps.so
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libcaffe2_nvrtc.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libcaffe2_nvrtc.so libcaffe2_nvrtc.so; fi"
++    COMMAND /bin/sh -c "if [ -f ${PT_LIB_DIR}/libtorchvision.so ]; then docker cp pytorch_backend_ptlib:${PT_LIB_DIR}/libtorchvision.so libtorchvision.so; fi"
+     COMMAND /bin/sh -c "if [ ${TRITON_PYTORCH_ENABLE_TORCHTRT} = 'ON' ]; then docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch_tensorrt/lib/libtorchtrt_runtime.so libtorchtrt_runtime.so; fi"
+     COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch_tensorrt/bin/torchtrtc torchtrtc || echo "error ignored..." || true
+-    COMMAND docker cp pytorch_backend_ptlib:/opt/pytorch/pytorch/LICENSE LICENSE.pytorch
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/local/lib/python3.10/dist-packages/torch/include include/torch
+-    COMMAND docker cp pytorch_backend_ptlib:/opt/pytorch/pytorch/torch/csrc/jit/codegen include/torch/torch/csrc/jit/.
+-    COMMAND docker cp pytorch_backend_ptlib:/opt/pytorch/vision/torchvision/csrc include/torchvision/torchvision
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_videoio.so libopencv_videoio.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_highgui.so libopencv_highgui.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_video.so libopencv_video.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_imgcodecs.so libopencv_imgcodecs.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_imgproc.so libopencv_imgproc.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_core.so libopencv_core.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_calib3d.so libopencv_calib3d.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_features2d.so libopencv_features2d.so
+-    COMMAND docker cp -L pytorch_backend_ptlib:/usr/local/lib/libopencv_flann.so libopencv_flann.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/lib/${LIBS_ARCH}-linux-gnu/libpng16.so.16.37.0 libpng16.so
+-    COMMAND docker cp pytorch_backend_ptlib:/usr/lib/${LIBS_ARCH}-linux-gnu/libjpeg.so.8.2.2 libjpeg.so
++    COMMAND /bin/sh -c "if [ -f ${PT_LICENSE_FILE} ]; then docker cp pytorch_backend_ptlib:${PT_LICENSE_FILE} LICENSE.pytorch; fi"
++    COMMAND docker cp pytorch_backend_ptlib:${PT_TORCH_ROOT}/include include/torch || true
++    COMMAND docker cp pytorch_backend_ptlib:${PT_TORCH_ROOT}/torch/csrc/jit/codegen include/torch/torch/csrc/jit/. || true
++    COMMAND docker cp pytorch_backend_ptlib:/opt/pytorch/vision/torchvision/csrc include/torchvision/torchvision || true
++    COMMAND /bin/sh -c "if [ -n \"${OPENCV_LIBS_STR}\" ]; then for lib in ${OPENCV_LIBS_STR}; do docker cp -L pytorch_backend_ptlib:/usr/local/lib/$lib $lib || true; done; fi"
++    COMMAND docker cp -L pytorch_backend_ptlib:/usr/lib/${LIBS_ARCH}-linux-gnu/libpng16.so libpng16.so || true
++    COMMAND docker cp -L pytorch_backend_ptlib:/usr/lib/${LIBS_ARCH}-linux-gnu/libjpeg.so libjpeg.so || true
+     COMMAND /bin/sh -c "if [ -f libmkl_def.so.1 ]; then patchelf --add-needed libmkl_gnu_thread.so.1 libmkl_def.so.1; fi"
+     COMMAND /bin/sh -c "if [ -f libmkl_def.so.1 ]; then patchelf --add-needed libmkl_core.so.1 libmkl_def.so.1; fi"
+     COMMAND /bin/sh -c "if [ -f libmkl_avx2.so.1 ]; then patchelf --add-needed libmkl_gnu_thread.so.1 libmkl_avx2.so.1; fi"
+diff --git a/src/libtorch_utils.h b/src/libtorch_utils.h
+index a8f0c0d..0acc025 100644
+--- a/src/libtorch_utils.h
++++ b/src/libtorch_utils.h
+@@ -34,7 +34,9 @@
+ #pragma GCC diagnostic ignored "-Wsign-compare"
+ #pragma warning(push, 0)
+ #include <torch/csrc/jit/codegen/cuda/interface.h>
++#ifndef TRITON_ENABLE_ROCM
+ #include <torch/csrc/jit/codegen/fuser/interface.h>
++#endif
+ #include <torch/csrc/jit/passes/cuda_graph_fuser.h>
+ #include <torch/csrc/jit/passes/tensorexpr_fuser.h>
+ #include <torch/csrc/jit/runtime/graph_executor.h>
