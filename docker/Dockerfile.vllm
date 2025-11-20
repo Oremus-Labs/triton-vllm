@@ -1,0 +1,62 @@
+ARG BASE_IMAGE=tritonserver:latest
+FROM ${BASE_IMAGE}
+
+ARG VLLM_VERSION="0.11.1"
+ARG VLLM_ROCM_INDEX="https://download.pytorch.org/whl/rocm7.1"
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        sudo \
+        bzip2 \
+        libx11-6 \
+        build-essential \
+        cmake \
+        wget \
+        unzip \
+        tmux \
+        python3 \
+        python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+# CMake from Kitware (>=3.26 required by vLLM build)
+RUN apt-get update && apt-get install -y gpg wget \
+    && wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null \
+        | gpg --dearmor - \
+        | tee /usr/share/keyrings/kitware-archive-keyring.gpg >/dev/null \
+    && . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ $UBUNTU_CODENAME main" \
+        | tee /etc/apt/sources.list.d/kitware.list >/dev/null \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends --allow-downgrades \
+        cmake=3.29.6-0kitware1ubuntu22.04.1 \
+        cmake-data=3.29.6-0kitware1ubuntu22.04.1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m pip install --upgrade pip setuptools wheel setuptools-scm \
+    && (python3 -m pip install --no-cache-dir amdsmi==24.7.0 || python3 -m pip install --no-cache-dir amdsmi)
+
+ENV SETUPTOOLS_SCM_PRETEND_VERSION_FOR_VLLM=${VLLM_VERSION}
+ENV SETUPTOOLS_SCM_PRETEND_VERSION=${VLLM_VERSION}
+ENV VLLM_TARGET_DEVICE=rocm
+ENV VLLM_ROCM_ARCH="gfx90a;gfx942"
+ENV PYTORCH_ROCM_ARCH="gfx90a;gfx942"
+ENV GPU_TARGETS="gfx90a;gfx942"
+ENV LLVM_SYMBOLIZER_PATH=/opt/rocm/llvm/bin/llvm-symbolizer
+ENV PATH=$PATH:/opt/rocm/bin
+ENV LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/opt/rocm/lib/
+
+COPY docker/vllm_patch.py /tmp/vllm_patch.py
+RUN mkdir -p /var/lib/vllm/libs \
+    && cd /var/lib/vllm/libs \
+    && wget https://github.com/vllm-project/vllm/archive/refs/tags/v${VLLM_VERSION}.tar.gz \
+    && tar xvf v${VLLM_VERSION}.tar.gz \
+    && cd vllm-${VLLM_VERSION} \
+    && SRC_DIR=$(pwd) \
+    && python3 /tmp/vllm_patch.py --root ${SRC_DIR} \
+    && python3 -m pip install --no-cache-dir --extra-index-url ${VLLM_ROCM_INDEX} -r requirements/rocm.txt \
+    && python3 setup.py install \
+    && python3 /tmp/vllm_patch.py --installed \
+    && cd /var/lib/vllm \
+    && rm -rf libs
